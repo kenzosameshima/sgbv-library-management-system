@@ -19,6 +19,9 @@ export const DEFAULT_ACCESS_COOKIE_NAME = "sgb_at";
 export const DEFAULT_REFRESH_COOKIE_NAME = "sgb_rt";
 export const DEFAULT_CSRF_COOKIE_NAME = "sgb_csrf";
 
+// Database
+export const DB_CONNECTION_TIMEOUT_MS = 5 * 1000;
+
 // Process lifecycle
 export const SHUTDOWN_TIMEOUT_MS = 10 * 1000;
 

@@ -3,6 +3,7 @@
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: sgb
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sgb-local-password}
@@ -29,6 +30,7 @@ services:
 
   api:
     build: .
+    restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
