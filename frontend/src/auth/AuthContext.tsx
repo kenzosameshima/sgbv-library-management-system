@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { apiRequest } from "../api/client";
 import type { AuthUser } from "../types";
+import { AuthContext } from "./useAuth";
 
 interface LoginResponse {
   csrfToken: string;
@@ -11,15 +12,6 @@ interface LoginResponse {
 interface MeResponse {
   user: AuthUser;
 }
-
-interface AuthContextValue {
-  user: AuthUser | null;
-  token: string | null;
-  login: (email: string, password: string) => Promise<void>;
-  logout: () => void;
-}
-
-const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 const SESSION_KEY = "sgb_session";
 const USER_KEY = "sgb_user";
@@ -78,13 +70,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth(): AuthContextValue {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error("useAuth must be used within AuthProvider");
-  }
-
-  return ctx;
 }

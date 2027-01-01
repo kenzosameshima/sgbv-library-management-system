@@ -10,6 +10,7 @@ import { securityMonitoring } from "./middlewares/securityMonitoring";
 import { env } from "./config/env";
 import { query } from "./config/db";
 import { logger } from "./config/logger";
+import { HttpError } from "./utils/httpError";
 import { CORS_PREFLIGHT_MAX_AGE_SECONDS, HSTS_MAX_AGE_SECONDS, MAX_REQUEST_BODY_BYTES } from "./utils/constants";
 
 const app = express();
@@ -66,7 +67,7 @@ app.use(
         return;
       }
 
-      callback(new Error("Origin not allowed by CORS"));
+      callback(new HttpError(403, "Origin not allowed by CORS"));
     },
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],

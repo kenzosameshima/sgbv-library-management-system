@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { toast } from "react-toastify";
 import { apiRequest } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/useAuth";
 import Modal from "../components/Modal";
 import type { Book } from "../types";
 
@@ -24,6 +24,10 @@ const emptyBook: BookPayload = {
   totalCopies: 1
 };
 
+function fetchBooks(): Promise<Book[]> {
+  return apiRequest<Book[]>("/books");
+}
+
 export default function AdminBooksPage() {
   const { token } = useAuth();
   const [books, setBooks] = useState<Book[]>([]);
@@ -33,12 +37,11 @@ export default function AdminBooksPage() {
   const [form, setForm] = useState<BookPayload>(emptyBook);
 
   async function loadBooks() {
-    const data = await apiRequest<Book[]>("/books");
-    setBooks(data);
+    setBooks(await fetchBooks());
   }
 
   useEffect(() => {
-    loadBooks().catch(() => setBooks([]));
+    fetchBooks().then(setBooks).catch(() => setBooks([]));
   }, []);
 
   function openCreateModal() {

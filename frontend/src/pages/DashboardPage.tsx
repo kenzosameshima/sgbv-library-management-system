@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/useAuth";
 import { apiRequest } from "../api/client";
 import type { Book, Fine, Loan } from "../types";
 import StatCard from "../components/StatCard";

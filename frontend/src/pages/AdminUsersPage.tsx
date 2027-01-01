@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { toast } from "react-toastify";
 import { apiRequest } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/useAuth";
 import type { AuthUser, Role } from "../types";
 import { PASSWORD_MIN_LENGTH } from "../constants";
 

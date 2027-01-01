@@ -19,6 +19,20 @@ export const DEFAULT_ACCESS_COOKIE_NAME = "sgb_at";
 export const DEFAULT_REFRESH_COOKIE_NAME = "sgb_rt";
 export const DEFAULT_CSRF_COOKIE_NAME = "sgb_csrf";
 
+// Database
+export const DB_CONNECTION_TIMEOUT_MS = 5 * 1000;
+export const PG_INT_MAX = 2147483647; // largest value of a PostgreSQL INT column
+
+// PostgreSQL SQLSTATE codes the error handler maps to client errors
+export const PG_UNIQUE_VIOLATION = "23505";
+export const PG_FOREIGN_KEY_VIOLATION = "23503";
+export const PG_INVALID_TEXT_REPRESENTATION = "22P02";
+export const PG_STRING_DATA_RIGHT_TRUNCATION = "22001";
+export const PG_NUMERIC_VALUE_OUT_OF_RANGE = "22003";
+export const PG_ADMIN_SHUTDOWN = "57P01";
+export const PG_CANNOT_CONNECT_NOW = "57P03";
+export const PG_CONNECTION_EXCEPTION_CLASS = "08";
+
 // Process lifecycle
 export const SHUTDOWN_TIMEOUT_MS = 10 * 1000;
 

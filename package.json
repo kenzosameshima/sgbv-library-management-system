@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm test && npm --prefix frontend run build",
+    "check": "npm run typecheck && npm run lint && npm test && npm --prefix frontend run lint && npm --prefix frontend run build",
     "db:migrate": "tsx src/db/migrate-cli.ts",
     "db:migrate:prod": "node dist/db/migrate-cli.js",
     "docs:openapi": "tsx src/openapi/generate-cli.ts"

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { FormEvent } from "react";
 import { toast } from "react-toastify";
 import { apiRequest } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/useAuth";
 import { LOCAL_RESERVATIONS_KEY } from "../constants";
 
 interface LocalReservation {
@@ -13,12 +13,9 @@ interface LocalReservation {
 export default function ReservationsPage() {
   const { token } = useAuth();
   const [bookId, setBookId] = useState("");
-  const [localReservations, setLocalReservations] = useState<LocalReservation[]>([]);
-
-  useEffect(() => {
-    const stored = JSON.parse(localStorage.getItem(LOCAL_RESERVATIONS_KEY) ?? "[]") as LocalReservation[];
-    setLocalReservations(stored);
-  }, []);
+  const [localReservations, setLocalReservations] = useState<LocalReservation[]>(
+    () => JSON.parse(localStorage.getItem(LOCAL_RESERVATIONS_KEY) ?? "[]") as LocalReservation[]
+  );
 
   async function handleReserve(event: FormEvent) {
     event.preventDefault();

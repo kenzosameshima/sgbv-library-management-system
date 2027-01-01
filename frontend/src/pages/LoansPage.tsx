@@ -1,11 +1,19 @@
-import { useState } from "react";
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { toast } from "react-toastify";
 import { apiRequest } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/useAuth";
 import type { Book, Loan } from "../types";
 import { formatMoney } from "../constants";
+
+async function fetchActiveLoans(userId: string, token: string): Promise<{ loans: Loan[]; books: Book[] }> {
+  const [history, books] = await Promise.all([
+    apiRequest<Loan[]>(`/loans/history/${userId}`, { token }),
+    apiRequest<Book[]>("/books")
+  ]);
+
+  return { loans: history.filter((loan) => loan.status === "ACTIVE"), books };
+}
 
 export default function LoansPage() {
   const { token, user } = useAuth();
@@ -16,27 +24,24 @@ export default function LoansPage() {
 
   const effectiveUserId = user?.role === "ADMIN" && targetUserId ? targetUserId : user?.id;
 
-  async function loadActiveLoans() {
-    if (!token || !effectiveUserId) {
-      setActiveLoans([]);
-      return;
-    }
+  const loadActiveLoans = useCallback(async () => {
+    if (!token || !effectiveUserId) return;
 
-    const [history, allBooks] = await Promise.all([
-      apiRequest<Loan[]>(`/loans/history/${effectiveUserId}`, { token }),
-      apiRequest<Book[]>("/books")
-    ]);
-
-    setActiveLoans(history.filter((loan) => loan.status === "ACTIVE"));
+    const { loans, books: allBooks } = await fetchActiveLoans(effectiveUserId, token);
+    setActiveLoans(loans);
     setBooks(allBooks);
-  }
+  }, [token, effectiveUserId]);
 
   useEffect(() => {
-    loadActiveLoans().catch(() => {
-      setActiveLoans([]);
-      setBooks([]);
-    });
-  }, [token, effectiveUserId]);
+    void (async () => {
+      try {
+        await loadActiveLoans();
+      } catch {
+        setActiveLoans([]);
+        setBooks([]);
+      }
+    })();
+  }, [loadActiveLoans]);
 
   const booksMap = useMemo(() => {
     return new Map(books.map((book) => [book.id, book]));

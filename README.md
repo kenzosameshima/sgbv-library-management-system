@@ -106,15 +106,29 @@ Health check endpoint (returns `503` when the database is unreachable):
 
 ### Docker
 
-Runs PostgreSQL, applies the migrations, then starts the API on http://localhost:3000:
+Runs PostgreSQL, applies the migrations, then starts the API on http://localhost:3000.
+
+The JWT secrets have no default: compose refuses to start until `JWT_ACCESS_SECRET` and
+`JWT_REFRESH_SECRET` are set. Generate two different secrets (32+ characters each) with Node:
+
+```bash
+node -e "console.log('JWT_ACCESS_SECRET=' + require('crypto').randomBytes(48).toString('base64url')); console.log('JWT_REFRESH_SECRET=' + require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+Put the two lines in `.env` (compose reads `.env` automatically) or export them in your shell, then start the stack:
 
 ```bash
 docker compose up --build
 ```
 
-The compose file ships development-only defaults. Set `POSTGRES_PASSWORD`, `JWT_ACCESS_SECRET`,
-`JWT_REFRESH_SECRET` and `CORS_ALLOWED_ORIGINS` in your environment for anything beyond local use.
-The image runs with `NODE_ENV=production`, so session cookies are `Secure`.
+The image runs with `NODE_ENV=production`, so session cookies are `Secure` and the API refuses to
+start with the `.env.example` placeholders, secrets shorter than 32 characters, or identical secrets.
+This means you cannot reuse the local development `.env` values as they are.
+
+The API and the database are published on `127.0.0.1` only, and `POSTGRES_PASSWORD` keeps a
+local-development default for that reason. To expose the API deliberately, put a reverse proxy
+(nginx, Caddy, Traefik) in front of `127.0.0.1:3000` and terminate TLS there; do not change the
+binding to `0.0.0.0`. Set `POSTGRES_PASSWORD` and `CORS_ALLOWED_ORIGINS` for anything beyond local use.
 
 ### Frontend
 
@@ -151,7 +165,7 @@ Default Vite URL:
 | `npm run typecheck` | TypeScript type check |
 | `npm run lint` | ESLint (also forbids `console.*`; use the logger) |
 | `npm test` | Run the test suite |
-| `npm run check` | Typecheck, lint, tests and the frontend build in one go |
+| `npm run check` | Typecheck, lint and tests, plus the frontend lint and build, in one go |
 | `npm run db:migrate` | Apply pending migrations (`db:migrate:prod` runs the compiled CLI) |
 | `npm run docs:openapi` | Regenerate `docs/openapi.json` |
 
@@ -227,16 +241,20 @@ VITE_API_BASE_URL=http://localhost:3000/api/v1
 
 ## Operational Scripts
 
-Backup retention:
+Backup retention (requires `pg_dump` on PATH):
 
 ```powershell
 .\scripts\ops\backup_retention.ps1 -DatabaseUrl "postgres://..." -BackupDir "C:\backups" -KeepDailyDays 30 -KeepWeeklyWeeks 12
 ```
 
-Restore test:
+Writes `sgb_daily_<timestamp>.dump` and, on Sundays, a `sgb_weekly_<timestamp>.dump` copy. Old files are
+pruned only after a successful backup.
+
+Restore test (requires `pg_restore` on PATH). It restores into the database in `-DatabaseUrl`, which must be
+an empty, throwaway database:
 
 ```powershell
-.\scripts\ops\restore_test.ps1 -DatabaseUrl "postgres://..." -BackupFile "C:\backups\sgb_daily_YYYYMMDD.sql.gz"
+.\scripts\ops\restore_test.ps1 -DatabaseUrl "postgres://..." -BackupFile "C:\backups\sgb_daily_YYYYMMDD_HHMMSS.dump"
 ```
 
 Database hardening:
