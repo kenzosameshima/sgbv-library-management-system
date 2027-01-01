@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { toast } from "react-toastify";
 import { apiRequest } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/useAuth";
 import type { Loan } from "../types";
 
 export default function AdminReportsPage() {

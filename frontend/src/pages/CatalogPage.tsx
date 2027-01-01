@@ -2,11 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { toast } from "react-toastify";
 import { apiRequest } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/useAuth";
 import type { Book } from "../types";
 import { LOCAL_RESERVATIONS_KEY } from "../constants";
 
 const PAGE_SIZE = 6;
+
+function fetchBooks(filters: Record<string, string> = {}): Promise<Book[]> {
+  const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
+  return apiRequest<Book[]>(`/books${query.toString() ? `?${query}` : ""}`);
+}
 
 export default function CatalogPage() {
   const { token } = useAuth();
@@ -16,21 +21,13 @@ export default function CatalogPage() {
   const [category, setCategory] = useState("");
   const [page, setPage] = useState(1);
 
-  async function fetchBooks() {
-    const query = new URLSearchParams();
-    if (title) query.set("title", title);
-    if (author) query.set("author", author);
-    if (category) query.set("category", category);
-
-    const data = await apiRequest<Book[]>(`/books${query.toString() ? `?${query}` : ""}`);
-    setBooks(data);
+  async function loadBooks() {
+    setBooks(await fetchBooks({ title, author, category }));
     setPage(1);
   }
 
   useEffect(() => {
-    fetchBooks().catch(() => {
-      setBooks([]);
-    });
+    fetchBooks().then(setBooks).catch(() => setBooks([]));
   }, []);
 
   async function requestLoan(bookId: string) {
@@ -43,7 +40,7 @@ export default function CatalogPage() {
         body: JSON.stringify({ bookId })
       });
       toast.success("Loan requested");
-      fetchBooks().catch(() => undefined);
+      loadBooks().catch(() => undefined);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Loan failed";
       toast.error(message);
@@ -73,7 +70,7 @@ export default function CatalogPage() {
 
   function handleSearch(event: FormEvent) {
     event.preventDefault();
-    fetchBooks().catch(() => {
+    loadBooks().catch(() => {
       toast.error("Could not load the catalog");
     });
   }
