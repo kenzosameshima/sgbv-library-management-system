@@ -106,15 +106,29 @@ Health check endpoint (returns `503` when the database is unreachable):
 
 ### Docker
 
-Runs PostgreSQL, applies the migrations, then starts the API on http://localhost:3000:
+Runs PostgreSQL, applies the migrations, then starts the API on http://localhost:3000.
+
+The JWT secrets have no default: compose refuses to start until `JWT_ACCESS_SECRET` and
+`JWT_REFRESH_SECRET` are set. Generate two different secrets (32+ characters each) with Node:
+
+```bash
+node -e "console.log('JWT_ACCESS_SECRET=' + require('crypto').randomBytes(48).toString('base64url')); console.log('JWT_REFRESH_SECRET=' + require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+Put the two lines in `.env` (compose reads `.env` automatically) or export them in your shell, then start the stack:
 
 ```bash
 docker compose up --build
 ```
 
-The compose file ships development-only defaults. Set `POSTGRES_PASSWORD`, `JWT_ACCESS_SECRET`,
-`JWT_REFRESH_SECRET` and `CORS_ALLOWED_ORIGINS` in your environment for anything beyond local use.
-The image runs with `NODE_ENV=production`, so session cookies are `Secure`.
+The image runs with `NODE_ENV=production`, so session cookies are `Secure` and the API refuses to
+start with the `.env.example` placeholders, secrets shorter than 32 characters, or identical secrets.
+This means you cannot reuse the local development `.env` values as they are.
+
+The API and the database are published on `127.0.0.1` only, and `POSTGRES_PASSWORD` keeps a
+local-development default for that reason. To expose the API deliberately, put a reverse proxy
+(nginx, Caddy, Traefik) in front of `127.0.0.1:3000` and terminate TLS there; do not change the
+binding to `0.0.0.0`. Set `POSTGRES_PASSWORD` and `CORS_ALLOWED_ORIGINS` for anything beyond local use.
 
 ### Frontend
 
