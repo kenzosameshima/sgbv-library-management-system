@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import { bookSchema } from "../schemas/book";
 import { createBook, deleteBook, findBookById, listBooks, updateBook } from "../repositories/bookRepository";
+import { PG_FOREIGN_KEY_VIOLATION } from "../utils/constants";
 import { HttpError } from "../utils/httpError";
 
 /** A query parameter is only usable when it is a single string (not an array or nested object). */
@@ -56,6 +57,12 @@ export async function deleteBookHandler(req: Request, res: Response, next: NextF
     await deleteBook(req.params.id);
     res.status(204).send();
   } catch (error) {
+    // Loans, reservations and fines reference the book, so the database refuses to remove it
+    if ((error as { code?: unknown }).code === PG_FOREIGN_KEY_VIOLATION) {
+      next(new HttpError(409, "Book has loan or reservation history and cannot be deleted"));
+      return;
+    }
+
     next(error);
   }
 }

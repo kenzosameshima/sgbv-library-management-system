@@ -1,7 +1,9 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { PGlite } from "@electric-sql/pglite";
 import bcrypt from "bcrypt";
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = new PGlite();
 
@@ -12,7 +14,9 @@ vi.mock("../../src/config/db", () => ({
 }));
 
 import app from "../../src/app";
+import { logger } from "../../src/config/logger";
 import { signAccessToken } from "../../src/utils/jwt";
+import { MAX_REQUEST_BODY_BYTES } from "../../src/utils/constants";
 import { loadSchema } from "../helpers/schema";
 
 const schema = loadSchema();
@@ -54,6 +58,10 @@ function as(account: Account) {
   return {
     post: (path: string) =>
       request(app).post(path).set("Authorization", `Bearer ${token}`).set("Cookie", `sgb_csrf=${CSRF}`).set("X-CSRF-Token", CSRF),
+    put: (path: string) =>
+      request(app).put(path).set("Authorization", `Bearer ${token}`).set("Cookie", `sgb_csrf=${CSRF}`).set("X-CSRF-Token", CSRF),
+    delete: (path: string) =>
+      request(app).delete(path).set("Authorization", `Bearer ${token}`).set("Cookie", `sgb_csrf=${CSRF}`).set("X-CSRF-Token", CSRF),
     get: (path: string) => request(app).get(path).set("Authorization", `Bearer ${token}`)
   };
 }
@@ -371,5 +379,177 @@ describe("fines", () => {
 
     expect((await as(other).get(`/api/v1/users/${user.id}/fines`)).status).toBe(403);
     expect((await as(user).post("/api/v1/users/fines/pay").send({ fineId: "00000000-0000-4000-8000-000000000000" })).status).toBe(403);
+  });
+});
+
+describe("client mistakes and infrastructure failures", () => {
+  const book = { title: "Dom Casmurro", author: "Machado de Assis", category: "Romance", isbn: "9788535911664", totalCopies: 2 };
+  const SQL_LEAKS = /relation|constraint|violates|duplicate key|books_|sql|ECONN|10\.0\.0\.5/i;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Every error body keeps the same shape and never carries driver text. */
+  function expectSafeBody(body: Record<string, unknown>, code?: string) {
+    expect(Object.keys(body).sort()).toEqual(["code", "message", "timestamp"]);
+    expect(JSON.stringify(body)).not.toMatch(SQL_LEAKS);
+    if (code) {
+      expect(body.code).toBe(code);
+    }
+  }
+
+  /** Makes the next database call fail the way the pg driver reports it. */
+  function failNextQuery(error: Error & { code?: string }) {
+    vi.spyOn(db, "query").mockRejectedValueOnce(error);
+  }
+
+  it("answers 409 for a duplicate ISBN", async () => {
+    const admin = await seedUser("ADMIN");
+    await as(admin).post("/api/v1/books").send(book);
+
+    const res = await as(admin).post("/api/v1/books").send(book);
+
+    expect(res.status).toBe(409);
+    expectSafeBody(res.body);
+  });
+
+  it("answers 400 for a path id that is not a UUID", async () => {
+    const admin = await seedUser("ADMIN");
+
+    const updated = await as(admin).put("/api/v1/books/not-a-uuid").send(book);
+    const fines = await as(admin).get("/api/v1/users/not-a-uuid/fines");
+
+    expect(updated.status).toBe(400);
+    expectSafeBody(updated.body);
+    expect(fines.status).toBe(400);
+    expectSafeBody(fines.body);
+  });
+
+  it("refuses to delete a book that has loan history", async () => {
+    const [admin, user] = [await seedUser("ADMIN"), await seedUser()];
+    const bookId = await seedBook(1);
+    await as(user).post("/api/v1/loans").send({ bookId });
+    await as(user).post("/api/v1/returns").send({ bookId });
+
+    const res = await as(admin).delete(`/api/v1/books/${bookId}`);
+
+    expect(res.status).toBe(409);
+    expect(res.body.message).toBe("Book has loan or reservation history and cannot be deleted");
+    expectSafeBody(res.body);
+  });
+
+  it("still answers 204 when the book to delete does not exist", async () => {
+    const admin = await seedUser("ADMIN");
+
+    const res = await as(admin).delete("/api/v1/books/00000000-0000-4000-8000-000000000000");
+
+    expect(res.status).toBe(204);
+  });
+
+  it("deletes a book without history", async () => {
+    const admin = await seedUser("ADMIN");
+
+    const res = await as(admin).delete(`/api/v1/books/${await seedBook(1)}`);
+
+    expect(res.status).toBe(204);
+  });
+
+  it("rejects a title longer than the column and a total above INT range", async () => {
+    const admin = await seedUser("ADMIN");
+
+    const longTitle = await as(admin).post("/api/v1/books").send({ ...book, title: "x".repeat(256) });
+    const hugeTotal = await as(admin).post("/api/v1/books").send({ ...book, totalCopies: 2147483648 });
+    const longName = await as(admin).post("/api/v1/users").send({ name: "n".repeat(121), email: "long@example.com", password: PASSWORD });
+
+    for (const res of [longTitle, hugeTotal, longName]) {
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("VALIDATION_ERROR");
+    }
+  });
+
+  it("answers 400 for malformed JSON without logging the body", async () => {
+    const logged = [vi.spyOn(logger, "error"), vi.spyOn(logger, "warn"), vi.spyOn(logger, "info")];
+
+    const res = await request(app)
+      .post("/api/v1/auth/login")
+      .set("X-Bypass-Rate-Limit", "true")
+      .set("Content-Type", "application/json")
+      .send('{"email": "a@example.com", "password": "hunter2-secret"');
+
+    expect(res.status).toBe(400);
+    expectSafeBody(res.body);
+    expect(JSON.stringify(logged.flatMap((spy) => spy.mock.calls))).not.toContain("hunter2-secret");
+  });
+
+  it("answers 413 for a body over the limit when the size is not declared up front", async () => {
+    // Chunked upload: no Content-Length, so only the JSON parser's own limit can catch it. Supertest resets the socket
+    // while the server rejects the rest of the body, hence the plain http client.
+    const server = app.listen(0);
+    const { port } = server.address() as AddressInfo;
+
+    const res = await new Promise<{ status?: number; body: string }>((resolve, reject) => {
+      const req = http.request(
+        { port, method: "POST", path: "/api/v1/auth/login", headers: { "Content-Type": "application/json", "Transfer-Encoding": "chunked" } },
+        (response) => {
+          let body = "";
+          response.on("data", (chunk) => (body += chunk));
+          response.on("end", () => resolve({ status: response.statusCode, body }));
+        }
+      );
+      req.on("error", reject);
+      req.write(`{"password":"${"x".repeat(MAX_REQUEST_BODY_BYTES)}`);
+      req.end('"}');
+    }).finally(() => server.close());
+
+    expect(res.status).toBe(413);
+    expectSafeBody(JSON.parse(res.body), "PAYLOAD_TOO_LARGE");
+  });
+
+  it("answers 403 for an origin that CORS does not allow", async () => {
+    const res = await request(app).get("/api/v1/books").set("Origin", "https://evil.example");
+
+    expect(res.status).toBe(403);
+    expectSafeBody(res.body);
+  });
+
+  it.each([
+    ["unique violation", "23505", 409],
+    ["foreign key violation", "23503", 409],
+    ["invalid text representation", "22P02", 400],
+    ["string too long", "22001", 400],
+    ["numeric out of range", "22003", 400]
+  ])("maps a PostgreSQL %s (%s) to %i without leaking the driver message", async (_name, code, status) => {
+    failNextQuery(Object.assign(new Error('duplicate key value violates unique constraint "books_isbn_key"'), { code }));
+
+    const res = await request(app).get("/api/v1/books");
+
+    expect(res.status).toBe(status);
+    expectSafeBody(res.body);
+  });
+
+  it.each(["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "57P01", "57P03", "08006", "08001"])(
+    "answers 503 and logs the failure when the database is unreachable (%s)",
+    async (code) => {
+      const logged = vi.spyOn(logger, "error");
+      failNextQuery(Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:5432"), { code }));
+
+      const res = await request(app).get("/api/v1/books");
+
+      expect(res.status).toBe(503);
+      expectSafeBody(res.body, "SERVICE_UNAVAILABLE");
+      expect(logged).toHaveBeenCalled();
+    }
+  );
+
+  it("keeps an unknown error a logged 500 that leaks nothing", async () => {
+    const logged = vi.spyOn(logger, "error");
+    failNextQuery(Object.assign(new Error('relation "books" does not exist'), { code: "42P01" }));
+
+    const res = await request(app).get("/api/v1/books");
+
+    expect(res.status).toBe(500);
+    expectSafeBody(res.body, "INTERNAL_ERROR");
+    expect(logged).toHaveBeenCalled();
   });
 });

@@ -43,7 +43,7 @@ const object = (properties: Record<string, JsonSchema>): JsonSchema => ({
 });
 
 const STATUS_TEXT: Record<string, string> = {
-  "400": "Validation error or business rule violated",
+  "400": "Validation error, malformed JSON, invalid id or business rule violated",
   "401": "Not authenticated",
   "403": "Forbidden (role, ownership or CSRF)",
   "404": "Not found",
@@ -148,7 +148,7 @@ export function buildOpenApiDocument(): OpenApiDocument {
           tags: ["Users"],
           security: SESSION,
           parameters: [pathParam("id", "User id")],
-          responses: responses({ "200": { description: "Fines, newest first", schema: arrayOf("Fine") } }, "401", "403")
+          responses: responses({ "200": { description: "Fines, newest first", schema: arrayOf("Fine") } }, "400", "401", "403")
         }
       },
       "/users/fines/pay": {
@@ -174,7 +174,7 @@ export function buildOpenApiDocument(): OpenApiDocument {
           security: SESSION,
           parameters: [csrfHeader],
           requestBody: bodyOf(bookSchema),
-          responses: responses({ "201": { description: "Book created", schema: ref("Book") } }, "400", "401", "403", "429")
+          responses: responses({ "201": { description: "Book created", schema: ref("Book") } }, "400", "401", "403", "409", "429")
         }
       },
       "/books/{id}": {
@@ -187,11 +187,11 @@ export function buildOpenApiDocument(): OpenApiDocument {
           responses: responses({ "200": { description: "Book updated", schema: ref("Book") } }, "400", "401", "403", "404", "409", "429")
         },
         delete: {
-          summary: "Delete a book (ADMIN)",
+          summary: "Delete a book (ADMIN); refused while loans or reservations reference it",
           tags: ["Books"],
           security: SESSION,
           parameters: [csrfHeader, pathParam("id", "Book id")],
-          responses: responses({ "204": { description: "Book deleted" } }, "401", "403", "429")
+          responses: responses({ "204": { description: "Book deleted (also when it does not exist)" } }, "400", "401", "403", "409", "429")
         }
       },
       "/loans": {
@@ -210,7 +210,7 @@ export function buildOpenApiDocument(): OpenApiDocument {
           tags: ["Loans"],
           security: SESSION,
           parameters: [pathParam("userId", "User id")],
-          responses: responses({ "200": { description: "Loans, newest first", schema: arrayOf("Loan") } }, "401", "403")
+          responses: responses({ "200": { description: "Loans, newest first", schema: arrayOf("Loan") } }, "400", "401", "403")
         }
       },
       "/returns": {
