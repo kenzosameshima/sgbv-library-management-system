@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { toast } from "react-toastify";
 import { ApiError, apiRequest, setSessionExpiredHandler } from "../api/client";
@@ -25,14 +25,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return raw ? (JSON.parse(raw) as AuthUser) : null;
   });
 
-  function clearSession(): void {
+  const clearSession = useCallback((): void => {
     setToken(null);
     setUser(null);
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(USER_KEY);
     // Kept per browser, so the next person to sign in here must not see it.
     localStorage.removeItem(LOCAL_RESERVATIONS_KEY);
-  }
+  }, []);
 
   useEffect(() => {
     setSessionExpiredHandler(() => {
@@ -57,7 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
     })();
-  }, []);
+  }, [clearSession]);
 
   async function login(email: string, password: string): Promise<void> {
     const data = await apiRequest<LoginResponse>("/auth/login", {
@@ -71,7 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(USER_KEY, JSON.stringify(data.user));
   }
 
-  function logout(): void {
+  const logout = useCallback((): void => {
     apiRequest("/auth/logout", {
       method: "POST",
       body: JSON.stringify({})
@@ -80,11 +80,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     clearSession();
-  }
+  }, [clearSession]);
 
   const value = useMemo(
     () => ({ user, token, login, logout }),
-    [user, token]
+    [user, token, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
