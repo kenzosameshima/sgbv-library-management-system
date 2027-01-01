@@ -26,6 +26,10 @@ interface ErrorResponse {
 /** Connection-level failures reported by Node (err.code) rather than by PostgreSQL. */
 const NETWORK_ERROR_CODES: readonly string[] = ["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT"];
 
+/** Connection failures the pg driver reports with a message only, without a code. */
+const DRIVER_CONNECTION_MESSAGE =
+  /^(timeout exceeded when trying to connect|timeout expired|Connection terminated|Client has encountered a connection error)/;
+
 /** SQLSTATE codes that mean the client sent something the database cannot store. */
 const BAD_INPUT_CODES: readonly string[] = [
   PG_INVALID_TEXT_REPRESENTATION,
@@ -39,13 +43,16 @@ function errorCode(err: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
-function isConnectionFailure(code: string | undefined): boolean {
+function isConnectionFailure(err: Error, code: string | undefined): boolean {
+  if (code === undefined) {
+    return DRIVER_CONNECTION_MESSAGE.test(err.message);
+  }
+
   return (
-    code !== undefined &&
-    (NETWORK_ERROR_CODES.includes(code) ||
-      code === PG_ADMIN_SHUTDOWN ||
-      code === PG_CANNOT_CONNECT_NOW ||
-      code.startsWith(PG_CONNECTION_EXCEPTION_CLASS))
+    NETWORK_ERROR_CODES.includes(code) ||
+    code === PG_ADMIN_SHUTDOWN ||
+    code === PG_CANNOT_CONNECT_NOW ||
+    code.startsWith(PG_CONNECTION_EXCEPTION_CLASS)
   );
 }
 
@@ -151,7 +158,7 @@ export function secureErrorHandler(err: Error, req: Request, res: Response, _nex
   }
 
   // The database is the problem, not the request: tell the client to retry later and keep the cause in the logs
-  if (isConnectionFailure(code)) {
+  if (isConnectionFailure(err, code)) {
     logUnhandled(err, req, "Database unavailable");
     res.status(503).json({ code: "SERVICE_UNAVAILABLE", message: "Service temporarily unavailable", timestamp } satisfies ErrorResponse);
     return;

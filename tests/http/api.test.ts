@@ -506,6 +506,17 @@ describe("client mistakes and infrastructure failures", () => {
     expectSafeBody(JSON.parse(res.body), "PAYLOAD_TOO_LARGE");
   });
 
+  it("answers 413 with the standard body when the declared size is over the limit", async () => {
+    // Only the header matters here: the request is refused before any body is read.
+    const res = await request(app)
+      .post("/api/v1/auth/login")
+      .set("Content-Type", "application/json")
+      .set("Content-Length", String(MAX_REQUEST_BODY_BYTES + 1));
+
+    expect(res.status).toBe(413);
+    expectSafeBody(res.body, "PAYLOAD_TOO_LARGE");
+  });
+
   it("answers 403 for an origin that CORS does not allow", async () => {
     const res = await request(app).get("/api/v1/books").set("Origin", "https://evil.example");
 
@@ -541,6 +552,22 @@ describe("client mistakes and infrastructure failures", () => {
       expect(logged).toHaveBeenCalled();
     }
   );
+
+  // The pg driver reports these without an error code.
+  it.each([
+    "timeout exceeded when trying to connect",
+    "timeout expired",
+    "Connection terminated due to connection timeout",
+    "Connection terminated unexpectedly",
+    "Client has encountered a connection error and is not queryable"
+  ])("answers 503 when the driver only says: %s", async (message) => {
+    failNextQuery(new Error(message));
+
+    const res = await request(app).get("/api/v1/books");
+
+    expect(res.status).toBe(503);
+    expectSafeBody(res.body, "SERVICE_UNAVAILABLE");
+  });
 
   it("keeps an unknown error a logged 500 that leaks nothing", async () => {
     const logged = vi.spyOn(logger, "error");
