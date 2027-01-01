@@ -165,7 +165,7 @@ Default Vite URL:
 | `npm run typecheck` | TypeScript type check |
 | `npm run lint` | ESLint (also forbids `console.*`; use the logger) |
 | `npm test` | Run the test suite |
-| `npm run check` | Typecheck, lint, tests and the frontend build in one go |
+| `npm run check` | Typecheck, lint and tests, plus the frontend lint and build, in one go |
 | `npm run db:migrate` | Apply pending migrations (`db:migrate:prod` runs the compiled CLI) |
 | `npm run docs:openapi` | Regenerate `docs/openapi.json` |
 

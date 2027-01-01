@@ -42,9 +42,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      # 5 pre-existing react-hooks/react-refresh errors; make blocking once they are fixed.
       - run: npm run lint
-        continue-on-error: true
       - run: npm run build
 
   audit:
