@@ -27,7 +27,7 @@ SGBv is a full-stack application designed to manage a small to medium library ca
 
 - Cookie-based session model using HttpOnly cookies
 - CSRF validation for state-changing methods
-- Access and refresh token lifecycle with revocation on logout
+- Refresh token rotation: reusing a replaced token ends the session, role changes apply on refresh, and sessions last at most 30 days
 - Strict schema validation with Zod and payload sanitization
 - Route-specific rate limiting policies
 - Hardened HTTP headers with CSP and HSTS in production

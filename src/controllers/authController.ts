@@ -1,18 +1,14 @@
 import bcrypt from "bcrypt";
 import { Request, Response, NextFunction } from "express";
 import { HttpError } from "../utils/httpError";
-import { findUserByEmail } from "../repositories/userRepository";
-import { signAccessToken, signRefreshToken, verifyRefreshToken } from "../utils/jwt";
-import {
-  deleteExpiredRefreshTokens,
-  findRefreshTokenOwner,
-  revokeRefreshToken,
-  saveRefreshToken
-} from "../repositories/tokenRepository";
+import { findUserByEmail, findUserById } from "../repositories/userRepository";
+import { deleteExpiredRefreshTokens } from "../repositories/tokenRepository";
+import { endSession, refreshSession, SessionTokens, startSession } from "../services/sessionService";
+import { User } from "../models/types";
 import { env } from "../config/env";
 import { loginSchema, refreshSchema } from "../schemas/auth";
 import { clearCsrfCookie, issueCsrfCookie } from "../middlewares/csrf";
-import { ACCESS_COOKIE_MAX_AGE_MS, MS_PER_DAY } from "../utils/constants";
+import { ACCESS_COOKIE_MAX_AGE_MS } from "../utils/constants";
 
 function authCookieOptions(maxAgeMs: number) {
   return {
@@ -25,7 +21,9 @@ function authCookieOptions(maxAgeMs: number) {
   };
 }
 
-const refreshTokenTtlMs = env.jwtRefreshExpiresInDays * MS_PER_DAY;
+function publicUser({ id, name, email, role }: User) {
+  return { id, name, email, role };
+}
 
 function readRefreshToken(req: Request): string | undefined {
   const fromBody: unknown = req.body?.refreshToken;
@@ -37,11 +35,11 @@ function readRefreshToken(req: Request): string | undefined {
   return typeof fromCookie === "string" ? fromCookie : undefined;
 }
 
-function setSessionCookies(res: Response, accessToken: string, refreshToken: string): string {
-  res.cookie(env.accessCookieName, accessToken, authCookieOptions(ACCESS_COOKIE_MAX_AGE_MS));
-  res.cookie(env.refreshCookieName, refreshToken, authCookieOptions(refreshTokenTtlMs));
+function setSessionCookies(res: Response, tokens: SessionTokens): string {
+  res.cookie(env.accessCookieName, tokens.accessToken, authCookieOptions(ACCESS_COOKIE_MAX_AGE_MS));
+  res.cookie(env.refreshCookieName, tokens.refreshToken, authCookieOptions(tokens.refreshTtlMs));
 
-  return issueCsrfCookie(res);
+  return issueCsrfCookie(res, tokens.refreshTtlMs);
 }
 
 function clearSessionCookies(res: Response): void {
@@ -66,29 +64,9 @@ export async function login(req: Request, res: Response, next: NextFunction): Pr
       throw new HttpError(401, "Invalid credentials");
     }
 
-    const payload = {
-      id: user.id,
-      role: user.role,
-      email: user.email
-    };
+    const csrfToken = setSessionCookies(res, await startSession(user));
 
-    const accessToken = signAccessToken(payload);
-    const refreshToken = signRefreshToken(payload);
-
-    const refreshExpiresAt = new Date(Date.now() + refreshTokenTtlMs);
-    await saveRefreshToken({ userId: user.id, token: refreshToken, expiresAt: refreshExpiresAt });
-
-    const csrfToken = setSessionCookies(res, accessToken, refreshToken);
-
-    res.status(200).json({
-      csrfToken,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role
-      }
-    });
+    res.status(200).json({ csrfToken, user: publicUser(user) });
   } catch (error) {
     next(error);
   }
@@ -103,24 +81,12 @@ export async function refresh(req: Request, res: Response, next: NextFunction): 
 
     refreshSchema.parse({ refreshToken });
 
-    const ownerId = await findRefreshTokenOwner(refreshToken);
-    if (!ownerId) {
+    const tokens = await refreshSession(refreshToken);
+    if (!tokens) {
       throw new HttpError(401, "Invalid or expired refresh token");
     }
 
-    const payload = verifyRefreshToken(refreshToken);
-    if (payload.id !== ownerId) {
-      throw new HttpError(401, "Invalid refresh token");
-    }
-
-    await revokeRefreshToken(refreshToken);
-
-    const accessToken = signAccessToken(payload);
-    const nextRefreshToken = signRefreshToken(payload);
-    const refreshExpiresAt = new Date(Date.now() + refreshTokenTtlMs);
-    await saveRefreshToken({ userId: payload.id, token: nextRefreshToken, expiresAt: refreshExpiresAt });
-
-    const csrfToken = setSessionCookies(res, accessToken, nextRefreshToken);
+    const csrfToken = setSessionCookies(res, tokens);
 
     res.status(200).json({ csrfToken });
   } catch (error) {
@@ -132,7 +98,7 @@ export async function logout(req: Request, res: Response, next: NextFunction): P
   try {
     const refreshToken = readRefreshToken(req);
     if (refreshToken) {
-      await revokeRefreshToken(refreshToken);
+      await endSession(refreshToken);
     }
 
     clearSessionCookies(res);
@@ -144,11 +110,12 @@ export async function logout(req: Request, res: Response, next: NextFunction): P
 
 export async function me(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    if (!req.user) {
+    const user = req.user && (await findUserById(req.user.id));
+    if (!user) {
       throw new HttpError(401, "Not authenticated");
     }
 
-    res.status(200).json({ user: req.user });
+    res.status(200).json({ user: publicUser(user) });
   } catch (error) {
     next(error);
   }

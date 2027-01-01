@@ -16,7 +16,7 @@ vi.mock("../../src/config/db", () => ({
 import app from "../../src/app";
 import { logger } from "../../src/config/logger";
 import { signAccessToken } from "../../src/utils/jwt";
-import { MAX_REQUEST_BODY_BYTES } from "../../src/utils/constants";
+import { MAX_REQUEST_BODY_BYTES, RATE_LIMITS } from "../../src/utils/constants";
 import { loadSchema } from "../helpers/schema";
 
 const schema = loadSchema();
@@ -200,6 +200,93 @@ describe("authentication", () => {
 
     expect(out.status).toBe(204);
     expect(after.status).toBe(401);
+  });
+
+  it("identifies the user by name, so the UI can show it after a reload", async () => {
+    const user = await seedUser();
+
+    const me = await as(user).get("/api/v1/auth/me");
+
+    expect(me.body.user).toEqual({ id: user.id, name: expect.stringMatching(/^Person/), email: user.email, role: "USER" });
+  });
+
+  it("keeps the CSRF cookie for as long as the refresh cookie", async () => {
+    const { cookies } = await session(await seedUser());
+    const maxAge = (name: string) => /Max-Age=(\d+)/.exec(cookies.find((c) => c.startsWith(`${name}=`)) ?? "")?.[1];
+
+    expect(maxAge("sgb_csrf")).toBeDefined();
+    expect(maxAge("sgb_csrf")).toBe(maxAge("sgb_rt"));
+  });
+
+  describe("refreshing a session", () => {
+    type Session = Awaited<ReturnType<typeof session>>;
+    const refresh = (s: Session, refreshToken: string) => s.post("/api/v1/auth/refresh").send({ refreshToken });
+    const nextToken = (res: request.Response) => cookieValue(res.headers["set-cookie"] as unknown as string[], "sgb_rt");
+
+    it("applies a role change made since the last sign-in", async () => {
+      const admin = await seedUser("ADMIN");
+      const s = await session(admin);
+      await db.query("UPDATE users SET role = 'USER' WHERE id = $1", [admin.id]);
+
+      const res = await refresh(s, s.refreshToken);
+
+      const accessToken = cookieValue(res.headers["set-cookie"] as unknown as string[], "sgb_at");
+      const report = await request(app)
+        .get(`/api/v1/loans/history/${(await seedUser()).id}`)
+        .set("Authorization", `Bearer ${accessToken}`);
+      expect(report.status).toBe(403);
+    });
+
+    it("lets only one of several simultaneous refreshes through and keeps that session alive", async () => {
+      const s = await session(await seedUser());
+
+      const results = await Promise.all([1, 2, 3].map(() => refresh(s, s.refreshToken)));
+
+      expect(results.map((r) => r.status).sort()).toEqual([200, 401, 401]);
+      const winner = results.find((r) => r.status === 200)!;
+      expect((await refresh(s, nextToken(winner))).status).toBe(200);
+    });
+
+    it("ends the whole session when a replaced token is used again later", async () => {
+      const s = await session(await seedUser());
+      const current = nextToken(await refresh(s, s.refreshToken));
+      await db.query("UPDATE refresh_tokens SET replaced_at = replaced_at - INTERVAL '5 minutes'");
+
+      const reuse = await refresh(s, s.refreshToken);
+
+      expect(reuse.status).toBe(401);
+      expect((await refresh(s, current)).status).toBe(401);
+    });
+
+    it("leaves the user's other sessions alone when one is ended", async () => {
+      const user = await seedUser();
+      const [stolen, other] = [await session(user), await session(user)];
+      await refresh(stolen, stolen.refreshToken);
+      await db.query("UPDATE refresh_tokens SET replaced_at = replaced_at - INTERVAL '5 minutes'");
+
+      await refresh(stolen, stolen.refreshToken);
+
+      expect((await refresh(other, other.refreshToken)).status).toBe(200);
+    });
+
+    it("stops at the maximum session age however often it was refreshed", async () => {
+      const s = await session(await seedUser());
+      const current = nextToken(await refresh(s, s.refreshToken));
+      await db.query("UPDATE refresh_tokens SET session_expires_at = NOW() - INTERVAL '1 second'");
+
+      expect((await refresh(s, current)).status).toBe(401);
+    });
+
+    it("does not count successful refreshes against the rate limit", async () => {
+      const s = await session(await seedUser());
+      let token = s.refreshToken;
+
+      for (let i = 0; i < RATE_LIMITS.refreshToken.limit + 1; i++) {
+        const res = await refresh(s, token);
+        expect(res.status).toBe(200);
+        token = nextToken(res);
+      }
+    });
   });
 });
 

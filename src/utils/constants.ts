@@ -13,6 +13,8 @@ export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 255;
 export const BCRYPT_SALT_ROUNDS = 10;
 export const ACCESS_COOKIE_MAX_AGE_MS = 15 * MS_PER_MINUTE;
+export const SESSION_MAX_DAYS = 30; // sign in again after this, however active the session is
+export const REFRESH_REUSE_GRACE_MS = 30 * 1000;
 
 // Default cookie names (overridable through AUTH_*_COOKIE_NAME)
 export const DEFAULT_ACCESS_COOKIE_NAME = "sgb_at";
