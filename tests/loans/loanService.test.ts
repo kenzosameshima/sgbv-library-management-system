@@ -61,7 +61,10 @@ async function reservationStatus(userId: string, bookId: string): Promise<string
 }
 
 async function makeOverdue(loanId: string, msLate: number) {
-  await db.query("UPDATE loans SET due_date = $2 WHERE id = $1", [loanId, new Date(Date.now() - msLate)]);
+  await db.query("UPDATE loans SET loan_date = $2::timestamptz - INTERVAL '7 days', due_date = $2 WHERE id = $1", [
+    loanId,
+    new Date(Date.now() - msLate)
+  ]);
 }
 
 beforeEach(async () => {

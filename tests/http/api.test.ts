@@ -343,7 +343,7 @@ describe("fines", () => {
     const user = await seedUser();
     const bookId = await seedBook(1);
     const loan = await as(user).post("/api/v1/loans").send({ bookId });
-    await db.query("UPDATE loans SET due_date = NOW() - INTERVAL '36 hours' WHERE id = $1", [loan.body.id]);
+    await db.query("UPDATE loans SET loan_date = NOW() - INTERVAL '8 days', due_date = NOW() - INTERVAL '36 hours' WHERE id = $1", [loan.body.id]);
     await as(user).post("/api/v1/returns").send({ bookId });
     return user;
   }
