@@ -38,15 +38,10 @@ export async function markRefreshTokenReplaced(client: PoolClientLike, token: st
   await client.query("UPDATE refresh_tokens SET replaced_at = NOW() WHERE token = $1", [hashToken(token)]);
 }
 
+/** Locking first waits for a refresh in progress, so the delete also sees the token that refresh issued. */
 export async function deleteSession(client: PoolClientLike, sessionId: string): Promise<void> {
+  await client.query("SELECT id FROM refresh_tokens WHERE session_id = $1 ORDER BY id FOR UPDATE", [sessionId]);
   await client.query("DELETE FROM refresh_tokens WHERE session_id = $1", [sessionId]);
-}
-
-export async function deleteSessionOfToken(token: string): Promise<void> {
-  await query(
-    "DELETE FROM refresh_tokens WHERE session_id = (SELECT session_id FROM refresh_tokens WHERE token = $1)",
-    [hashToken(token)]
-  );
 }
 
 export async function deleteExpiredRefreshTokens(): Promise<void> {

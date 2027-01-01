@@ -5,7 +5,6 @@ import { PoolClientLike, withTransaction } from "../config/db";
 import { User } from "../models/types";
 import {
   deleteSession,
-  deleteSessionOfToken,
   lockRefreshToken,
   markRefreshTokenReplaced,
   saveRefreshToken
@@ -61,7 +60,12 @@ export async function refreshSession(refreshToken: string): Promise<SessionToken
 }
 
 export async function endSession(refreshToken: string): Promise<void> {
-  await deleteSessionOfToken(refreshToken);
+  await withTransaction(async (client) => {
+    const stored = await lockRefreshToken(client, refreshToken);
+    if (stored) {
+      await deleteSession(client, stored.session_id);
+    }
+  });
 }
 
 function readUserId(refreshToken: string): string | null {
