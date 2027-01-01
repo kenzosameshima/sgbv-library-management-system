@@ -1,7 +1,8 @@
 import { HttpError } from "../utils/httpError";
-import { FINE_PER_DAY, LOAN_DAYS, MAX_ACTIVE_LOANS, MS_PER_DAY, MS_PER_HOUR, RESERVATION_EXPIRATION_HOURS } from "../utils/constants";
+import { FINE_PER_DAY, LOAN_DAYS, MAX_ACTIVE_LOANS, MS_PER_DAY } from "../utils/constants";
 import { PoolClientLike, withTransaction } from "../config/db";
 import { Loan } from "../models/types";
+import { advanceQueue } from "./reservationService";
 
 const BOOK_UNAVAILABLE = "Book unavailable. Consider creating a reservation";
 
@@ -47,27 +48,29 @@ export async function createLoanForUser(userId: string, bookId: string): Promise
       throw new HttpError(404, "Book not found");
     }
 
-    // Copies offered to other users' reservations are not up for grabs.
-    const heldForOthers = await client.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count FROM reservations
-       WHERE book_id = $1
-         AND user_id <> $2
-         AND status = 'AVAILABLE'
-         AND (expires_at IS NULL OR expires_at > NOW())`,
-      [bookId, userId]
+    const activeLoan = await client.query(
+      "SELECT 1 FROM loans WHERE user_id = $1 AND book_id = $2 AND status = 'ACTIVE'",
+      [userId, bookId]
     );
-    if (book.rows[0].available_copies - Number(heldForOthers.rows[0].count) <= 0) {
+    if (activeLoan.rows.length > 0) {
+      throw new HttpError(409, "User already has this book on loan");
+    }
+
+    // Once the queue is up to date, a copy is only up for grabs when nobody is waiting for it.
+    const freeCopies = await advanceQueue(client, bookId);
+    const fulfilled = await client.query(
+      `UPDATE reservations
+       SET status = 'FULFILLED'
+       WHERE user_id = $1 AND book_id = $2 AND status = 'AVAILABLE'
+       RETURNING id`,
+      [userId, bookId]
+    );
+    const hasHold = fulfilled.rows.length > 0;
+    if (book.rows[0].available_copies <= 0 || (freeCopies <= 0 && !hasHold)) {
       throw new HttpError(400, BOOK_UNAVAILABLE);
     }
 
     await client.query("UPDATE books SET available_copies = available_copies - 1 WHERE id = $1", [bookId]);
-
-    await client.query(
-      `UPDATE reservations
-       SET status = 'FULFILLED'
-       WHERE user_id = $1 AND book_id = $2 AND status = 'AVAILABLE'`,
-      [userId, bookId]
-    );
 
     const createdLoan = await client.query<Loan>(
       `INSERT INTO loans (user_id, book_id, due_date, status)
@@ -120,6 +123,9 @@ export async function returnLoanByIdForUser(userId: string, loanId: string): Pro
 
 /** Shared return path: close the loan, free the copy, charge any fine, advance the queue. */
 async function finalizeLoan(client: PoolClientLike, loan: Loan): Promise<ReturnResult> {
+  // Same lock order as borrowing (user, then book); the fine would otherwise lock the user last and could deadlock.
+  await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [loan.user_id]);
+
   const finalizedLoan = await client.query<Loan>(
     `UPDATE loans
      SET status = 'RETURNED', return_date = NOW()
@@ -142,7 +148,7 @@ async function finalizeLoan(client: PoolClientLike, loan: Loan): Promise<ReturnR
   );
 
   const fineAmount = await applyFineIfOverdue(client, finalized);
-  await processReservationQueue(client, finalized.book_id);
+  await advanceQueue(client, finalized.book_id);
 
   return { loan: finalized, fineAmount };
 }
@@ -162,35 +168,4 @@ async function applyFineIfOverdue(client: PoolClientLike, loan: Loan): Promise<n
   );
 
   return fineAmount;
-}
-
-async function processReservationQueue(client: PoolClientLike, bookId: string): Promise<void> {
-  await client.query(
-    `UPDATE reservations
-     SET status = 'EXPIRED'
-     WHERE book_id = $1
-       AND status = 'AVAILABLE'
-       AND expires_at IS NOT NULL
-       AND expires_at < NOW()`,
-    [bookId]
-  );
-
-  const next = await client.query<{ id: string }>(
-    `SELECT id FROM reservations
-     WHERE book_id = $1 AND status = 'QUEUED'
-     ORDER BY created_at ASC
-     LIMIT 1
-     FOR UPDATE`,
-    [bookId]
-  );
-
-  if (next.rows.length === 0) {
-    return;
-  }
-
-  const expiresAt = new Date(Date.now() + RESERVATION_EXPIRATION_HOURS * MS_PER_HOUR);
-  await client.query("UPDATE reservations SET status = 'AVAILABLE', expires_at = $2 WHERE id = $1", [
-    next.rows[0].id,
-    expiresAt
-  ]);
 }

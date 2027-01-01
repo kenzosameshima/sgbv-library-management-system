@@ -336,6 +336,70 @@ describe("reservations", () => {
     expect((await as(stranger).post("/api/v1/loans").send({ bookId })).status).toBe(400);
     expect((await as(waiting).post("/api/v1/loans").send({ bookId })).status).toBe(201);
   });
+
+  it("lets a third user queue while a returned copy is held for someone else", async () => {
+    const [borrower, holder, third] = [await seedUser(), await seedUser(), await seedUser()];
+    const bookId = await seedBook(1);
+    await as(borrower).post("/api/v1/loans").send({ bookId });
+    await as(holder).post("/api/v1/reservations").send({ bookId });
+    await as(borrower).post("/api/v1/returns").send({ bookId });
+
+    const res = await as(third).post("/api/v1/reservations").send({ bookId });
+
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe("QUEUED");
+  });
+
+  it("refuses to reserve a book the user already has on loan", async () => {
+    const user = await seedUser();
+    const bookId = await seedBook(1);
+    await as(user).post("/api/v1/loans").send({ bookId });
+
+    const res = await as(user).post("/api/v1/reservations").send({ bookId });
+
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/on loan/i);
+  });
+
+  it("answers 404 when an admin reserves for an unknown user", async () => {
+    const admin = await seedUser("ADMIN");
+    const bookId = await seedBook(1, 0);
+
+    const res = await as(admin).post("/api/v1/reservations").send({ bookId, userId: "00000000-0000-4000-8000-000000000000" });
+
+    expect(res.status).toBe(404);
+  });
+
+  it("accepts only one of several simultaneous reservations by the same user", async () => {
+    const user = await seedUser();
+    const bookId = await seedBook(1, 0);
+
+    const results = await Promise.all([1, 2, 3, 4].map(() => as(user).post("/api/v1/reservations").send({ bookId })));
+
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409, 409]);
+  });
+
+  it("offers copies added to a book to the first users in the queue", async () => {
+    const [admin, borrower, first, second, third] = [
+      await seedUser("ADMIN"), await seedUser(), await seedUser(), await seedUser(), await seedUser()
+    ];
+    const bookId = await seedBook(1);
+    await as(borrower).post("/api/v1/loans").send({ bookId });
+    for (const user of [first, second, third]) {
+      await as(user).post("/api/v1/reservations").send({ bookId });
+    }
+
+    const updated = await as(admin)
+      .put(`/api/v1/books/${bookId}`)
+      .send({ title: "Book", author: "Author", category: "Cat", isbn: "9788535911664", totalCopies: 3 });
+
+    expect(updated.status).toBe(200);
+    const { rows } = await db.query<{ user_id: string }>(
+      "SELECT user_id FROM reservations WHERE book_id = $1 AND status = 'AVAILABLE' AND expires_at > NOW()",
+      [bookId]
+    );
+    expect(rows.map((r) => r.user_id).sort()).toEqual([first.id, second.id].sort());
+  });
 });
 
 describe("fines", () => {

@@ -1,13 +1,15 @@
 import { query } from "../config/db";
 import { Book } from "../models/types";
 
-export async function createBook(data: {
+export interface BookDetails {
   title: string;
   author: string;
   category: string;
   isbn: string;
   totalCopies: number;
-}): Promise<Book> {
+}
+
+export async function createBook(data: BookDetails): Promise<Book> {
   const rows = await query<Book>(
     `INSERT INTO books (title, author, category, isbn, total_copies, available_copies)
      VALUES ($1, $2, $3, $4, $5, $5)
@@ -19,16 +21,15 @@ export async function createBook(data: {
 }
 
 /**
+ * `run` lets the update join a transaction.
  * Returns null when the book does not exist or when the new total is lower than the copies currently on loan.
  */
-export async function updateBook(id: string, data: {
-  title: string;
-  author: string;
-  category: string;
-  isbn: string;
-  totalCopies: number;
-}): Promise<Book | null> {
-  const rows = await query<Book>(
+export async function updateBook(
+  id: string,
+  data: BookDetails,
+  run: (text: string, params: unknown[]) => Promise<Book[]> = query
+): Promise<Book | null> {
+  const rows = await run(
     `UPDATE books
      SET title = $2,
          author = $3,
