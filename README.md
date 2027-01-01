@@ -241,16 +241,20 @@ VITE_API_BASE_URL=http://localhost:3000/api/v1
 
 ## Operational Scripts
 
-Backup retention:
+Backup retention (requires `pg_dump` on PATH):
 
 ```powershell
 .\scripts\ops\backup_retention.ps1 -DatabaseUrl "postgres://..." -BackupDir "C:\backups" -KeepDailyDays 30 -KeepWeeklyWeeks 12
 ```
 
-Restore test:
+Writes `sgb_daily_<timestamp>.dump` and, on Sundays, a `sgb_weekly_<timestamp>.dump` copy. Old files are
+pruned only after a successful backup.
+
+Restore test (requires `pg_restore` on PATH). It restores into the database in `-DatabaseUrl`, which must be
+an empty, throwaway database:
 
 ```powershell
-.\scripts\ops\restore_test.ps1 -DatabaseUrl "postgres://..." -BackupFile "C:\backups\sgb_daily_YYYYMMDD.sql.gz"
+.\scripts\ops\restore_test.ps1 -DatabaseUrl "postgres://..." -BackupFile "C:\backups\sgb_daily_YYYYMMDD_HHMMSS.dump"
 ```
 
 Database hardening:
