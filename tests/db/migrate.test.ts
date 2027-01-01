@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -88,5 +88,47 @@ describe("runMigrations", () => {
     migration("001_a.sql", "CREATE TABLE a (id INT, extra TEXT);");
 
     await expect(runMigrations(executor, dir)).rejects.toThrow(/001_a\.sql.*changed/i);
+  });
+});
+
+describe("002_integrity_and_sessions", () => {
+  const userId = "00000000-0000-4000-8000-000000000001";
+  const bookId = "00000000-0000-4000-8000-000000000002";
+
+  /** A database on the first migration only, holding one user and one book. */
+  async function databaseBefore(): Promise<SqlExecutor> {
+    const executor = executorFor(db);
+    copyFileSync(path.join(REAL_MIGRATIONS, "001_initial_schema.sql"), path.join(dir, "001_initial_schema.sql"));
+    await runMigrations(executor, dir);
+    await db.query("INSERT INTO users (id, name, email, password_hash, role) VALUES ($1, 'U', 'u@example.com', 'x', 'USER')", [userId]);
+    await db.query(
+      "INSERT INTO books (id, title, author, category, isbn, total_copies, available_copies) VALUES ($1, 'B', 'A', 'C', '1234567890', 3, 1)",
+      [bookId]
+    );
+    return executor;
+  }
+
+  it("keeps the oldest of a user's duplicate open reservations", async () => {
+    const executor = await databaseBefore();
+    await db.query(
+      `INSERT INTO reservations (user_id, book_id, status, created_at) VALUES
+       ($1, $2, 'QUEUED', '2026-01-02'), ($1, $2, 'QUEUED', '2026-01-01'), ($1, $2, 'FULFILLED', '2025-01-01')`,
+      [userId, bookId]
+    );
+
+    await runMigrations(executor, REAL_MIGRATIONS);
+
+    const { rows } = await db.query<{ status: string }>("SELECT status FROM reservations ORDER BY created_at");
+    expect(rows.map((r) => r.status)).toEqual(["FULFILLED", "QUEUED", "EXPIRED"]);
+  });
+
+  it("stops with an explanation when a user has several active loans of one book", async () => {
+    const executor = await databaseBefore();
+    await db.query(
+      "INSERT INTO loans (user_id, book_id, due_date, status) VALUES ($1, $2, NOW() + INTERVAL '1 day', 'ACTIVE'), ($1, $2, NOW() + INTERVAL '1 day', 'ACTIVE')",
+      [userId, bookId]
+    );
+
+    await expect(runMigrations(executor, REAL_MIGRATIONS)).rejects.toThrow(/more than one active loan/i);
   });
 });

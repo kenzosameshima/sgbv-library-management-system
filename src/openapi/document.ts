@@ -108,11 +108,11 @@ export function buildOpenApiDocument(): OpenApiDocument {
       },
       "/auth/refresh": {
         post: {
-          summary: "Rotate the refresh token (body or cookie) and issue new session cookies",
+          summary: "Replace the refresh token (body or cookie) and issue new session cookies; using a replaced token again ends the session",
           tags: ["Auth"],
           parameters: [csrfHeader],
           requestBody: { ...bodyOf(refreshSchema)!, required: false },
-          responses: responses({ "200": { description: "New session cookies set", schema: object({ csrfToken: { type: "string" } }) } }, "400", "401", "429")
+          responses: responses({ "200": { description: "New session cookies set", schema: object({ csrfToken: { type: "string" } }) } }, "400", "401", "403", "429")
         }
       },
       "/auth/logout": {
@@ -129,7 +129,7 @@ export function buildOpenApiDocument(): OpenApiDocument {
           summary: "Identity of the current session",
           tags: ["Auth"],
           security: SESSION,
-          responses: responses({ "200": { description: "Current identity", schema: object({ user: ref("Identity") }) } }, "401")
+          responses: responses({ "200": { description: "Current identity", schema: object({ user: ref("User") }) } }, "401")
         }
       },
       "/users": {
@@ -201,7 +201,7 @@ export function buildOpenApiDocument(): OpenApiDocument {
           security: SESSION,
           parameters: [csrfHeader],
           requestBody: bodyOf(loanSchema),
-          responses: responses({ "201": { description: "Loan created", schema: ref("Loan") } }, "400", "401", "404", "429")
+          responses: responses({ "201": { description: "Loan created", schema: ref("Loan") } }, "400", "401", "404", "409", "429")
         }
       },
       "/loans/history/{userId}": {
@@ -259,7 +259,6 @@ export function buildOpenApiDocument(): OpenApiDocument {
             timestamp: { type: "string", format: "date-time" }
           }
         },
-        Identity: object({ id: { type: "string", format: "uuid" }, role: { type: "string", enum: ["USER", "ADMIN"] }, email: { type: "string", format: "email" } }),
         User: object({ id: { type: "string", format: "uuid" }, name: { type: "string" }, email: { type: "string", format: "email" }, role: { type: "string", enum: ["USER", "ADMIN"] } }),
         Book: object({
           id: { type: "string", format: "uuid" },

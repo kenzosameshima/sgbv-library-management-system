@@ -161,7 +161,7 @@
     },
     "/auth/refresh": {
       "post": {
-        "summary": "Rotate the refresh token (body or cookie) and issue new session cookies",
+        "summary": "Replace the refresh token (body or cookie) and issue new session cookies; using a replaced token again ends the session",
         "tags": [
           "Auth"
         ],
@@ -222,6 +222,16 @@
           },
           "401": {
             "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (role, ownership or CSRF)",
             "content": {
               "application/json": {
                 "schema": {
@@ -315,7 +325,7 @@
                   "type": "object",
                   "properties": {
                     "user": {
-                      "$ref": "#/components/schemas/Identity"
+                      "$ref": "#/components/schemas/User"
                     }
                   },
                   "required": [
@@ -1127,6 +1137,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limit exceeded",
             "content": {
@@ -1498,31 +1518,6 @@
             "format": "date-time"
           }
         }
-      },
-      "Identity": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "USER",
-              "ADMIN"
-            ]
-          },
-          "email": {
-            "type": "string",
-            "format": "email"
-          }
-        },
-        "required": [
-          "id",
-          "role",
-          "email"
-        ]
       },
       "User": {
         "type": "object",

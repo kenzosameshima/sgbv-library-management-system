@@ -15,9 +15,10 @@ function csrfCookieOptions() {
   };
 }
 
-export function issueCsrfCookie(res: Response): string {
+/** Lives as long as the refresh cookie: without it a returning user could neither refresh nor log out. */
+export function issueCsrfCookie(res: Response, maxAgeMs: number): string {
   const token = crypto.randomBytes(32).toString("hex");
-  res.cookie(env.csrfCookieName, token, csrfCookieOptions());
+  res.cookie(env.csrfCookieName, token, { ...csrfCookieOptions(), maxAge: maxAgeMs });
   return token;
 }
 

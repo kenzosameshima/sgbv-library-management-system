@@ -1,4 +1,4 @@
-import { query } from "../config/db";
+import { PoolClientLike, query } from "../config/db";
 import { Role, User } from "../models/types";
 
 export async function countUsers(): Promise<number> {
@@ -20,6 +20,13 @@ export async function createUser(data: {
   );
 
   return rows[0];
+}
+
+/** Pass `client` to read inside a transaction. */
+export async function findUserById(id: string, client?: PoolClientLike): Promise<User | null> {
+  const sql = "SELECT * FROM users WHERE id = $1";
+  const rows = client ? (await client.query<User>(sql, [id])).rows : await query<User>(sql, [id]);
+  return rows[0] ?? null;
 }
 
 export async function findUserByEmail(email: string): Promise<User | null> {

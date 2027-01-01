@@ -16,7 +16,7 @@ vi.mock("../../src/config/db", () => ({
 import app from "../../src/app";
 import { logger } from "../../src/config/logger";
 import { signAccessToken } from "../../src/utils/jwt";
-import { MAX_REQUEST_BODY_BYTES } from "../../src/utils/constants";
+import { MAX_REQUEST_BODY_BYTES, RATE_LIMITS } from "../../src/utils/constants";
 import { loadSchema } from "../helpers/schema";
 
 const schema = loadSchema();
@@ -201,6 +201,93 @@ describe("authentication", () => {
     expect(out.status).toBe(204);
     expect(after.status).toBe(401);
   });
+
+  it("identifies the user by name, so the UI can show it after a reload", async () => {
+    const user = await seedUser();
+
+    const me = await as(user).get("/api/v1/auth/me");
+
+    expect(me.body.user).toEqual({ id: user.id, name: expect.stringMatching(/^Person/), email: user.email, role: "USER" });
+  });
+
+  it("keeps the CSRF cookie for as long as the refresh cookie", async () => {
+    const { cookies } = await session(await seedUser());
+    const maxAge = (name: string) => /Max-Age=(\d+)/.exec(cookies.find((c) => c.startsWith(`${name}=`)) ?? "")?.[1];
+
+    expect(maxAge("sgb_csrf")).toBeDefined();
+    expect(maxAge("sgb_csrf")).toBe(maxAge("sgb_rt"));
+  });
+
+  describe("refreshing a session", () => {
+    type Session = Awaited<ReturnType<typeof session>>;
+    const refresh = (s: Session, refreshToken: string) => s.post("/api/v1/auth/refresh").send({ refreshToken });
+    const nextToken = (res: request.Response) => cookieValue(res.headers["set-cookie"] as unknown as string[], "sgb_rt");
+
+    it("applies a role change made since the last sign-in", async () => {
+      const admin = await seedUser("ADMIN");
+      const s = await session(admin);
+      await db.query("UPDATE users SET role = 'USER' WHERE id = $1", [admin.id]);
+
+      const res = await refresh(s, s.refreshToken);
+
+      const accessToken = cookieValue(res.headers["set-cookie"] as unknown as string[], "sgb_at");
+      const report = await request(app)
+        .get(`/api/v1/loans/history/${(await seedUser()).id}`)
+        .set("Authorization", `Bearer ${accessToken}`);
+      expect(report.status).toBe(403);
+    });
+
+    it("lets only one of several simultaneous refreshes through and keeps that session alive", async () => {
+      const s = await session(await seedUser());
+
+      const results = await Promise.all([1, 2, 3].map(() => refresh(s, s.refreshToken)));
+
+      expect(results.map((r) => r.status).sort()).toEqual([200, 401, 401]);
+      const winner = results.find((r) => r.status === 200)!;
+      expect((await refresh(s, nextToken(winner))).status).toBe(200);
+    });
+
+    it("ends the whole session when a replaced token is used again later", async () => {
+      const s = await session(await seedUser());
+      const current = nextToken(await refresh(s, s.refreshToken));
+      await db.query("UPDATE refresh_tokens SET replaced_at = replaced_at - INTERVAL '5 minutes'");
+
+      const reuse = await refresh(s, s.refreshToken);
+
+      expect(reuse.status).toBe(401);
+      expect((await refresh(s, current)).status).toBe(401);
+    });
+
+    it("leaves the user's other sessions alone when one is ended", async () => {
+      const user = await seedUser();
+      const [stolen, other] = [await session(user), await session(user)];
+      await refresh(stolen, stolen.refreshToken);
+      await db.query("UPDATE refresh_tokens SET replaced_at = replaced_at - INTERVAL '5 minutes'");
+
+      await refresh(stolen, stolen.refreshToken);
+
+      expect((await refresh(other, other.refreshToken)).status).toBe(200);
+    });
+
+    it("stops at the maximum session age however often it was refreshed", async () => {
+      const s = await session(await seedUser());
+      const current = nextToken(await refresh(s, s.refreshToken));
+      await db.query("UPDATE refresh_tokens SET session_expires_at = NOW() - INTERVAL '1 second'");
+
+      expect((await refresh(s, current)).status).toBe(401);
+    });
+
+    it("does not count successful refreshes against the rate limit", async () => {
+      const s = await session(await seedUser());
+      let token = s.refreshToken;
+
+      for (let i = 0; i < RATE_LIMITS.refreshToken.limit + 1; i++) {
+        const res = await refresh(s, token);
+        expect(res.status).toBe(200);
+        token = nextToken(res);
+      }
+    });
+  });
 });
 
 describe("books", () => {
@@ -336,6 +423,70 @@ describe("reservations", () => {
     expect((await as(stranger).post("/api/v1/loans").send({ bookId })).status).toBe(400);
     expect((await as(waiting).post("/api/v1/loans").send({ bookId })).status).toBe(201);
   });
+
+  it("lets a third user queue while a returned copy is held for someone else", async () => {
+    const [borrower, holder, third] = [await seedUser(), await seedUser(), await seedUser()];
+    const bookId = await seedBook(1);
+    await as(borrower).post("/api/v1/loans").send({ bookId });
+    await as(holder).post("/api/v1/reservations").send({ bookId });
+    await as(borrower).post("/api/v1/returns").send({ bookId });
+
+    const res = await as(third).post("/api/v1/reservations").send({ bookId });
+
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe("QUEUED");
+  });
+
+  it("refuses to reserve a book the user already has on loan", async () => {
+    const user = await seedUser();
+    const bookId = await seedBook(1);
+    await as(user).post("/api/v1/loans").send({ bookId });
+
+    const res = await as(user).post("/api/v1/reservations").send({ bookId });
+
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/on loan/i);
+  });
+
+  it("answers 404 when an admin reserves for an unknown user", async () => {
+    const admin = await seedUser("ADMIN");
+    const bookId = await seedBook(1, 0);
+
+    const res = await as(admin).post("/api/v1/reservations").send({ bookId, userId: "00000000-0000-4000-8000-000000000000" });
+
+    expect(res.status).toBe(404);
+  });
+
+  it("accepts only one of several simultaneous reservations by the same user", async () => {
+    const user = await seedUser();
+    const bookId = await seedBook(1, 0);
+
+    const results = await Promise.all([1, 2, 3, 4].map(() => as(user).post("/api/v1/reservations").send({ bookId })));
+
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409, 409]);
+  });
+
+  it("offers copies added to a book to the first users in the queue", async () => {
+    const [admin, borrower, first, second, third] = [
+      await seedUser("ADMIN"), await seedUser(), await seedUser(), await seedUser(), await seedUser()
+    ];
+    const bookId = await seedBook(1);
+    await as(borrower).post("/api/v1/loans").send({ bookId });
+    for (const user of [first, second, third]) {
+      await as(user).post("/api/v1/reservations").send({ bookId });
+    }
+
+    const updated = await as(admin)
+      .put(`/api/v1/books/${bookId}`)
+      .send({ title: "Book", author: "Author", category: "Cat", isbn: "9788535911664", totalCopies: 3 });
+
+    expect(updated.status).toBe(200);
+    const { rows } = await db.query<{ user_id: string }>(
+      "SELECT user_id FROM reservations WHERE book_id = $1 AND status = 'AVAILABLE' AND expires_at > NOW()",
+      [bookId]
+    );
+    expect(rows.map((r) => r.user_id).sort()).toEqual([first.id, second.id].sort());
+  });
 });
 
 describe("fines", () => {
@@ -343,7 +494,7 @@ describe("fines", () => {
     const user = await seedUser();
     const bookId = await seedBook(1);
     const loan = await as(user).post("/api/v1/loans").send({ bookId });
-    await db.query("UPDATE loans SET due_date = NOW() - INTERVAL '36 hours' WHERE id = $1", [loan.body.id]);
+    await db.query("UPDATE loans SET loan_date = NOW() - INTERVAL '8 days', due_date = NOW() - INTERVAL '36 hours' WHERE id = $1", [loan.body.id]);
     await as(user).post("/api/v1/returns").send({ bookId });
     return user;
   }

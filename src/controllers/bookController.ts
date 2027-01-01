@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import { bookSchema } from "../schemas/book";
-import { createBook, deleteBook, findBookById, listBooks, updateBook } from "../repositories/bookRepository";
+import { createBook, deleteBook, findBookById, listBooks } from "../repositories/bookRepository";
+import { updateBookAndQueue } from "../services/bookService";
 import { PG_FOREIGN_KEY_VIOLATION } from "../utils/constants";
 import { HttpError } from "../utils/httpError";
 
@@ -36,7 +37,7 @@ export async function createBookHandler(req: Request, res: Response, next: NextF
 export async function updateBookHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const payload = bookSchema.parse(req.body);
-    const updated = await updateBook(req.params.id, payload);
+    const updated = await updateBookAndQueue(req.params.id, payload);
 
     if (!updated) {
       if (!(await findBookById(req.params.id))) {

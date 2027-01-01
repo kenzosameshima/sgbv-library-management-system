@@ -61,7 +61,10 @@ async function reservationStatus(userId: string, bookId: string): Promise<string
 }
 
 async function makeOverdue(loanId: string, msLate: number) {
-  await db.query("UPDATE loans SET due_date = $2 WHERE id = $1", [loanId, new Date(Date.now() - msLate)]);
+  await db.query("UPDATE loans SET loan_date = $2::timestamptz - INTERVAL '7 days', due_date = $2 WHERE id = $1", [
+    loanId,
+    new Date(Date.now() - msLate)
+  ]);
 }
 
 beforeEach(async () => {
@@ -161,6 +164,37 @@ describe("createLoanForUser", () => {
     );
 
     await expect(createLoanForUser(other, book)).resolves.toMatchObject({ status: "ACTIVE" });
+  });
+});
+
+describe("reservation queue when borrowing", () => {
+  async function expiredHold(userId: string, bookId: string) {
+    await db.query(
+      `INSERT INTO reservations (user_id, book_id, status, created_at, expires_at)
+       VALUES ($1, $2, 'AVAILABLE', NOW() - INTERVAL '3 days', NOW() - INTERVAL '1 hour')`,
+      [userId, bookId]
+    );
+  }
+
+  it("passes an expired hold to the next user in the queue, not to a stranger", async () => {
+    const [late, next, stranger] = [await seedUser(), await seedUser(), await seedUser()];
+    const book = await seedBook(1);
+    await expiredHold(late, book);
+    await reservation(next, book, "QUEUED");
+
+    await expect(createLoanForUser(stranger, book)).rejects.toMatchObject({ statusCode: 400 });
+    await expect(createLoanForUser(next, book)).resolves.toMatchObject({ status: "ACTIVE" });
+    expect(await reservationStatus(late, book)).toBe("EXPIRED");
+    expect(await reservationStatus(next, book)).toBe("FULFILLED");
+  });
+
+  it("refuses a second active loan of the same title", async () => {
+    const user = await seedUser();
+    const book = await seedBook(3);
+    await createLoanForUser(user, book);
+
+    await expect(createLoanForUser(user, book)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await copiesAvailable(book)).toBe(2);
   });
 });
 

@@ -24,9 +24,10 @@ export const userCreationRateLimiter = rateLimit({
   message: { message: "Too many registration attempts. Try again later.", code: RATE_LIMIT_EXCEEDED }
 });
 
-/** Token refreshes, per IP (protects against token stuffing). */
+/** Failed token refreshes, per IP (protects against token stuffing). Every open session refreshes routinely. */
 export const refreshTokenRateLimiter = rateLimit({
   ...RATE_LIMITS.refreshToken,
+  skipSuccessfulRequests: true,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: { message: "Too many refresh attempts. Try again later.", code: RATE_LIMIT_EXCEEDED }
