@@ -6,9 +6,10 @@
   --bg: #f4f1ea;
   --bg-elevated: #fffdf8;
   --ink: #1f2a24;
-  --muted: #5f6b63;
+  --muted: #56615a;
   --line: #d9d1c0;
-  --accent: #d95f21;
+  --field-border: #8f8775;
+  --accent: #b84c16;
   --accent-soft: #fbe3d4;
   --sidebar: #1d3226;
   --sidebar-ink: #e9f1eb;
@@ -71,7 +72,7 @@ button:disabled {
 
 input,
 select {
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-border);
   border-radius: 10px;
   background: #fff;
   padding: 0.65rem 0.75rem;
@@ -80,7 +81,7 @@ select {
 .app-shell {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 250px 1fr;
+  grid-template-columns: 250px minmax(0, 1fr);
 }
 
 .sidebar {
@@ -325,7 +326,7 @@ thead {
 
 @media (max-width: 1000px) {
   .app-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sidebar {
